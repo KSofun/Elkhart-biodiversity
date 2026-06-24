@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Elkhart Lake in 3D — depth & life by layer (proof of concept)</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{font-family:'Trebuchet MS',Verdana,system-ui,sans-serif;color:#eaf6ff;background:#06121c;overflow:hidden}
+  #wrap{position:relative;width:100%;height:100%;background:linear-gradient(#bfe9fb,#7fc4e6 18%,#2e7fae 42%,#0d3f63 70%,#04141f)}
+  #scene{position:absolute;inset:0}
+  #scene canvas{display:block}
+  .hud{position:absolute;pointer-events:none;text-shadow:0 1px 6px rgba(0,0,0,.45)}
+  #title{top:14px;left:16px;max-width:62%}
+  #title h1{font-size:clamp(1.05rem,2.6vw,1.6rem);color:#fff;font-weight:700;line-height:1.1}
+  #title p{font-size:.82rem;color:#dff1fb;margin-top:.25rem;max-width:46ch;line-height:1.35}
+  #depthbar{top:0;bottom:0;left:0;width:54px;display:flex;flex-direction:column;justify-content:space-between;padding:64px 0 28px;font-size:.66rem;color:#cfe6f5;align-items:flex-end}
+  #depthbar span{padding-right:6px;border-right:2px solid rgba(255,255,255,.35)}
+  #legend{right:14px;top:14px;background:rgba(6,18,29,.62);backdrop-filter:blur(5px);border-radius:12px;padding:.6rem .7rem;font-size:.72rem;line-height:1.5;pointer-events:auto;max-width:46vw}
+  #legend b{font-size:.66rem;letter-spacing:1px;text-transform:uppercase;color:#9fd9f2}
+  #legend .row{display:flex;align-items:center;gap:.4rem;margin-top:.2rem}
+  #legend i{width:11px;height:11px;border-radius:3px;display:inline-block;flex:none}
+  #controls{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;flex-wrap:wrap;gap:.4rem;justify-content:center;pointer-events:auto;padding:0 8px;max-width:96%}
+  .btn{appearance:none;border:0;cursor:pointer;background:rgba(255,255,255,.92);color:#0c3a52;font-weight:700;font-size:.78rem;padding:.5rem .8rem;border-radius:999px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+  .btn:hover{background:#fff}
+  .btn.star{background:#7fe7ff;color:#053040}
+  #info{position:absolute;right:14px;bottom:64px;width:min(280px,80vw);background:rgba(255,255,255,.96);color:#13303d;border-radius:14px;padding:1rem 1.1rem;box-shadow:0 12px 34px rgba(0,0,0,.4);display:none;pointer-events:auto}
+  #info .x{position:absolute;top:8px;right:10px;cursor:pointer;color:#557;font-size:1.1rem;background:none;border:0}
+  #info h3{font-size:1.15rem;color:#0c2330;margin-bottom:.1rem}
+  #info .d{font-size:.78rem;color:#2e86b0;font-weight:700;margin-bottom:.45rem}
+  #info p{font-size:.9rem;line-height:1.45;color:#243f48}
+  #hint{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:.8rem;color:#eaf6ff;background:rgba(6,18,29,.5);padding:.5rem .9rem;border-radius:999px;pointer-events:none;transition:opacity .6s;text-shadow:none}
+  #fallback{position:absolute;inset:0;display:none;padding:5vh 6vw;overflow:auto;background:linear-gradient(#bfe9fb,#0d3f63,#04141f);color:#eaf6ff}
+  #fallback h2{font-size:1.3rem;margin-bottom:.5rem}
+  #fallback svg{width:100%;max-width:760px;height:auto;display:block;margin:1rem auto;border-radius:12px;background:rgba(0,0,0,.15)}
+  .credit{position:absolute;left:16px;bottom:14px;font-size:.62rem;color:rgba(255,255,255,.6)}
+  @media(max-width:640px){#legend{font-size:.66rem;top:auto;bottom:64px}#title{max-width:74%}.credit{display:none}}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="scene"></div>
+
+  <div id="title" class="hud">
+    <h1>Elkhart Lake, in 3D</h1>
+    <p>A ~119-ft glacial bowl. Drag to rotate, pinch / scroll to zoom, tap a creature. Every animal sits at its true depth. (Proof of concept — basin shape is modeled to the real numbers; surveyed bathymetry comes next.)</p>
+  </div>
+
+  <div id="depthbar" class="hud">
+    <span>0 ft</span><span>20</span><span>40</span><span>60</span><span>80</span><span>100</span><span>119 ft</span>
+  </div>
+
+  <div id="legend">
+    <b>Water layers</b>
+    <div class="row"><i style="background:#5bb8e6"></i>Epilimnion — warm (0–25 ft)</div>
+    <div class="row"><i style="background:#2e7fae"></i>Thermocline — the wall (~25–45 ft)</div>
+    <div class="row"><i style="background:#0a2b45"></i>Hypolimnion — cold & deep</div>
+  </div>
+
+  <div id="controls">
+    <button class="btn" data-view="whole">Whole lake</button>
+    <button class="btn" data-view="shallows">Shallows</button>
+    <button class="btn" data-view="thermocline">Thermocline</button>
+    <button class="btn star" data-view="deep">The cold deep (cisco)</button>
+  </div>
+
+  <div id="info"><button class="x" aria-label="Close">&times;</button><h3 id="iname"></h3><div class="d" id="idepth"></div><p id="ifact"></p></div>
+  <div id="hint" class="hud">Drag to look around the lake</div>
+  <div class="credit">Lake Pulse · Elkhart Lake biodiversity explorer</div>
+
+  <div id="fallback">
+    <h2>Elkhart Lake — depth cross-section</h2>
+    <p style="max-width:60ch;font-size:.9rem;line-height:1.5">Your browser couldn't start 3D mode, so here's the 2D cross-section. The full version lets you rotate and dive through the basin.</p>
+    <svg viewBox="0 0 760 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Cross-section of Elkhart Lake showing depth layers and fish">
+      <defs>
+        <linearGradient id="wg" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#6fcae6"/><stop offset="0.22" stop-color="#3a9ccb"/>
+          <stop offset="0.42" stop-color="#1f6f9e"/><stop offset="0.7" stop-color="#0d3f63"/><stop offset="1" stop-color="#04141f"/>
+        </linearGradient>
+      </defs>
+      <rect x="0" y="0" width="760" height="420" fill="#3a2f22"/>
+      <path d="M70,60 L690,60 C600,250 540,380 380,392 C220,380 160,250 70,60 Z" fill="url(#wg)"/>
+      <line x1="70" y1="150" x2="690" y2="150" stroke="#eafbff" stroke-dasharray="6 6" stroke-opacity=".75"/>
+      <text x="78" y="144" fill="#eafbff" font-size="12" font-family="sans-serif">thermocline — the invisible wall (~30 ft)</text>
+      <text x="20" y="64" fill="#cfe6f5" font-size="11" font-family="sans-serif">0 ft</text>
+      <text x="14" y="230" fill="#cfe6f5" font-size="11" font-family="sans-serif">60 ft</text>
+      <text x="12" y="392" fill="#cfe6f5" font-size="11" font-family="sans-serif">119 ft</text>
+      <g font-family="sans-serif" font-size="12" fill="#fff">
+        <circle cx="250" cy="95" r="5" fill="#c8a24a"/><text x="262" y="99">Smallmouth bass · 8 ft</text>
+        <circle cx="470" cy="120" r="5" fill="#8fbf6b"/><text x="482" y="124">Largemouth · 12 ft</text>
+        <circle cx="360" cy="185" r="5" fill="#cbb86a"/><text x="372" y="189">Walleye / musky · 25–30 ft</text>
+        <circle cx="300" cy="250" r="5" fill="#6fb6d6"/><text x="312" y="254">Black crappie · ~38 ft</text>
+        <circle cx="380" cy="320" r="7" fill="#7fe7ff"/><text x="394" y="324" fill="#bff0ff">Cisco · ~75 ft (cold deep)</text>
+        <circle cx="330" cy="372" r="5" fill="#c0a070"/><text x="342" y="376">Sucker / bullhead · lakebed</text>
+      </g>
+    </svg>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+  "use strict";
+  var MAXD = 119, FT = 1.05, HALFX = 160, HALFZ = 120;
+  var creatures = [
+    {n:"Great Blue Heron", d:0,  x:-0.78, z:0.55, c:0xf4a259, f:"Stalks the shoreline shallows, then strikes like a spear."},
+    {n:"Common Loon",      d:5,  x:-0.15, z:0.30, c:0xe8eef2, f:"Solid bones let it sink and chase fish up to 200 ft down."},
+    {n:"Mallard",          d:1,  x:0.25,  z:0.5,  c:0x6fae3a, f:"Dabbles bottoms-up in the shallows."},
+    {n:"Smallmouth Bass",  d:8,  x:-0.5,  z:-0.15,c:0xc8a24a, f:"Top predator of the rocky shallows — loves Elkhart's gravel."},
+    {n:"Bluegill",         d:6,  x:0.35,  z:0.35, c:0x5db0d6, f:"Builds packed 'bed cities' of nests in the sand."},
+    {n:"Largemouth Bass",  d:12, x:0.5,   z:-0.35,c:0x8fbf6b, f:"Ambushes from the warm, weedy shallows."},
+    {n:"Northern Pike",    d:11, x:-0.62, z:0.2,  c:0x9ccf7a, f:"Goes from dead-still to full speed in a tenth of a second."},
+    {n:"Yellow Perch",     d:20, x:0.3,   z:0.1,  c:0xe2c14b, f:"Tiger-striped schooler of the open water."},
+    {n:"Muskellunge",      d:26, x:-0.28, z:-0.28,c:0x7fae6b, f:"Wisconsin's apex predator; can live 30+ years."},
+    {n:"Walleye",          d:30, x:0.18,  z:-0.08,c:0xcbb86a, f:"Mirror-eyes give it built-in night vision at dusk."},
+    {n:"Black Crappie",    d:38, x:0.05,  z:0.18, c:0x6fb6d6, f:"Suspends in open water right near the thermocline."},
+    {n:"Cisco",            d:78, x:-0.42, z:0.02, c:0x7fe7ff, f:"The cold-water king. Survives ONLY in the deep, cold, oxygen-rich water below the thermocline — Elkhart has the highest cisco catch rate of any inland lake in Wisconsin.", big:true},
+    {n:"Cisco",            d:70, x:-0.34, z:0.14, c:0x7fe7ff, f:"Part of the deep cisco school — the cold-water king.", big:true},
+    {n:"Cisco",            d:84, x:0.40,  z:-0.06, c:0x7fe7ff, f:"Cisco hold in both deep basins, flanking the central island.", big:true},
+    {n:"White Sucker",     d:106,x:-0.36, z:-0.1, c:0xc0a070, f:"Vacuums insect larvae off the lakebed — the lake's recycler."},
+    {n:"Brown Bullhead",   d:110,x:0.32,  z:0.08, c:0xb08850, f:"Tastes the dark muck with its whole body — 100,000+ taste buds."}
+  ];
+
+  var sceneEl = document.getElementById('scene');
+  function showFallback(){ document.getElementById('fallback').style.display='block'; var h=document.getElementById('hint'); if(h) h.style.display='none'; }
+  function hasWebGL(){ try{ var c=document.createElement('canvas'); return !!(window.WebGLRenderingContext && (c.getContext('webgl')||c.getContext('experimental-webgl'))); }catch(e){ return false; } }
+  if(!window.THREE || !hasWebGL()){ showFallback(); return; }
+
+  var W = sceneEl.clientWidth, H = sceneEl.clientHeight;
+  var isMobile = Math.min(window.innerWidth, window.innerHeight) < 700;
+  var renderer, scene, camera, raf, hitList = [];
+
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: !isMobile, alpha: true });
+  } catch(e){ showFallback(); return; }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(W, H);
+  sceneEl.appendChild(renderer.domElement);
+
+  scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0x0d3f63, 0.0011);
+  camera = new THREE.PerspectiveCamera(52, W/H, 1, 8000);
+
+  scene.add(new THREE.HemisphereLight(0xcdeeff, 0x2a1f12, 1.0));
+  var dir = new THREE.DirectionalLight(0xffffff, 0.65);
+  dir.position.set(200, 400, 160);
+  scene.add(dir);
+
+  // ---- basin mesh ----
+  function depthAt(u, v){ // u,v in -1..1
+    var edge = 1 - (u*u/(0.93*0.93) + v*v/(0.87*0.87));
+    if(edge <= 0) return -2; // land outside ellipse
+    edge = Math.max(0, Math.min(1, edge));
+    var bowl = MAXD * Math.pow(edge, 0.62);
+    var b1 = 20*Math.exp(-(Math.pow(u+0.42,2)/0.05 + (v*v)/0.11));
+    var b2 = 20*Math.exp(-(Math.pow(u-0.42,2)/0.05 + (v*v)/0.11));
+    var isl = 72*Math.exp(-((u*u)/0.022 + (v*v)/0.045));
+    var d = bowl + (b1+b2)*edge - isl;
+    return Math.max(0, Math.min(MAXD, d));
+  }
+  function colForDepth(d){
+    if(d < 0) return [0.42,0.34,0.24];
+    var t = d/MAXD;
+    if(t < 0.06) return [0.46,0.40,0.28]; // shore sand
+    var stops = [[0.43,0.79,0.90],[0.18,0.55,0.74],[0.06,0.27,0.42],[0.02,0.09,0.16]];
+    var seg = t*3; var i = Math.min(2, Math.floor(seg)); var k = seg - i;
+    var a = stops[i], b = stops[i+1];
+    return [a[0]+(b[0]-a[0])*k, a[1]+(b[1]-a[1])*k, a[2]+(b[2]-a[2])*k];
+  }
+  var NX = isMobile ? 110 : 150, NZ = isMobile ? 84 : 112;
+  (function buildBasin(){
+    var pos = [], col = [], idx = [];
+    for(var j=0;j<=NZ;j++){
+      for(var i2=0;i2<=NX;i2++){
+        var u = (i2/NX)*2-1, v = (j/NZ)*2-1;
+        var d = depthAt(u, v);
+        var dd = d < 0 ? -3 : d; // land slightly above 0
+        pos.push(u*HALFX, dd < 0 ? 4 : -dd*FT, v*HALFZ);
+        var c = colForDepth(d);
+        col.push(c[0], c[1], c[2]);
+      }
+    }
+    var row = NX+1;
+    for(var j2=0;j2<NZ;j2++){
+      for(var i3=0;i3<NX;i3++){
+        var a = j2*row+i3, b = a+1, cc = a+row, dd2 = cc+1;
+        idx.push(a,cc,b, b,cc,dd2);
+      }
+    }
+    var g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    var m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide, flatShading: false });
+    scene.add(new THREE.Mesh(g, m));
+  })();
+
+  // ---- water surface + thermocline planes ----
+  function plane(yFt, color, opacity){
+    var g = new THREE.PlaneGeometry(HALFX*2.02, HALFZ*2.02);
+    var m = new THREE.MeshBasicMaterial({ color: color, transparent: true, opacity: opacity, side: THREE.DoubleSide, depthWrite: false });
+    var p = new THREE.Mesh(g, m); p.rotation.x = -Math.PI/2; p.position.y = -yFt*FT; scene.add(p); return p;
+  }
+  plane(0, 0x9fdcf5, 0.22);     // surface
+  plane(35, 0x2e7fae, 0.30);    // thermocline "wall"
+
+  // ---- label sprites ----
+  function makeLabel(text, rgbHex, big){
+    var pad=10, fs= big?34:26;
+    var c=document.createElement('canvas'), x=c.getContext('2d');
+    x.font='700 '+fs+'px Trebuchet MS, sans-serif';
+    var w=x.measureText(text).width;
+    c.width=w+pad*2+30; c.height=fs+pad*2;
+    x.font='700 '+fs+'px Trebuchet MS, sans-serif';
+    x.fillStyle='rgba(6,18,29,0.66)';
+    rr(x,0,0,c.width,c.height,14); x.fill();
+    var hex='#'+('000000'+rgbHex.toString(16)).slice(-6);
+    x.fillStyle=hex; x.beginPath(); x.arc(pad+9,c.height/2,8,0,7); x.fill();
+    x.fillStyle='#ffffff'; x.textBaseline='middle';
+    x.fillText(text, pad+26, c.height/2+1);
+    var t=new THREE.CanvasTexture(c); t.minFilter=THREE.LinearFilter;
+    var s=new THREE.Sprite(new THREE.SpriteMaterial({map:t, transparent:true, depthTest:false, depthWrite:false}));
+    var sc= big?0.16:0.13; s.scale.set(c.width*sc, c.height*sc, 1);
+    return s;
+  }
+  function rr(x,a,b,w,h,r){ x.beginPath(); x.moveTo(a+r,b); x.arcTo(a+w,b,a+w,b+h,r); x.arcTo(a+w,b+h,a,b+h,r); x.arcTo(a,b+h,a,b,r); x.arcTo(a,b,a+w,b,r); x.closePath(); }
+
+  // ---- creatures ----
+  var fishGeoBig = new THREE.SphereGeometry(4.4, 20, 16);
+  var fishGeo = new THREE.SphereGeometry(3.2, 16, 12);
+  creatures.forEach(function(cr){
+    var wx = cr.x*HALFX*0.82, wz = cr.z*HALFZ*0.82, wy = -cr.d*FT + 1.5;
+    var mat = new THREE.MeshStandardMaterial({ color: cr.c, emissive: cr.big? 0x1aa6c8 : 0x000000, emissiveIntensity: cr.big?0.7:0, roughness:0.5 });
+    var mesh = new THREE.Mesh(cr.big? fishGeoBig : fishGeo, mat);
+    mesh.position.set(wx, wy, wz);
+    mesh.userData = cr;
+    scene.add(mesh); hitList.push(mesh);
+    if(cr.big){
+      var halo = new THREE.Mesh(new THREE.SphereGeometry(8,16,12), new THREE.MeshBasicMaterial({color:0x7fe7ff, transparent:true, opacity:0.18, depthWrite:false}));
+      halo.position.copy(mesh.position); scene.add(halo);
+    }
+    var lab = makeLabel(cr.n, cr.c, cr.big);
+    lab.position.set(wx, wy+ (cr.big?9:6.5), wz);
+    scene.add(lab);
+  });
+
+  // zone labels at the lake's edge
+  function zoneLabel(text, yFt, hex){
+    var l = makeLabel(text, hex, false);
+    l.position.set(-HALFX*0.98, -yFt*FT, 0); scene.add(l);
+  }
+  zoneLabel("Epilimnion (warm)", 12, 0x5bb8e6);
+  zoneLabel("Thermocline", 35, 0x2e7fae);
+  zoneLabel("Hypolimnion (cold deep)", 80, 0x0a2b45);
+
+  // ---- camera orbit (hand-rolled, constrained) ----
+  var goal = { th: 0.7, ph: 1.02, r: isMobile?470:430, ty: -52 };
+  var cur  = { th: 0.7, ph: 1.02, r: isMobile?470:430, ty: -52 };
+  function clampPh(p){ return Math.max(0.28, Math.min(1.45, p)); }
+  function applyCam(){
+    var sp = Math.sin(cur.ph), cp = Math.cos(cur.ph);
+    camera.position.set(cur.r*sp*Math.sin(cur.th), cur.ty + cur.r*cp, cur.r*sp*Math.cos(cur.th));
+    camera.lookAt(0, cur.ty, 0);
+  }
+  var views = {
+    whole:       { th:0.7,  ph:1.02, r:isMobile?470:430, ty:-52 },
+    shallows:    { th:0.5,  ph:1.18, r:300, ty:-12 },
+    thermocline: { th:-0.4, ph:1.20, r:330, ty:-37 },
+    deep:        { th:2.5,  ph:1.05, r:300, ty:-86 }
+  };
+
+  // ---- pointer / touch interaction ----
+  var dom = renderer.domElement, dragging=false, moved=false, lx=0, ly=0, pinchD=0;
+  function setGoalFromDrag(dx,dy){ goal.th -= dx*0.005; goal.ph = clampPh(goal.ph - dy*0.005); }
+  dom.addEventListener('mousedown', function(e){ dragging=true; moved=false; lx=e.clientX; ly=e.clientY; });
+  window.addEventListener('mousemove', function(e){ if(!dragging) return; var dx=e.clientX-lx, dy=e.clientY-ly; lx=e.clientX; ly=e.clientY; if(Math.abs(dx)+Math.abs(dy)>2) moved=true; setGoalFromDrag(dx,dy); hideHint(); });
+  window.addEventListener('mouseup', function(e){ if(dragging && !moved) pick(e.clientX,e.clientY); dragging=false; });
+  dom.addEventListener('wheel', function(e){ e.preventDefault(); goal.r = Math.max(170, Math.min(950, goal.r*(1+ (e.deltaY>0?0.1:-0.1)))); hideHint(); }, {passive:false});
+  dom.addEventListener('touchstart', function(e){ hideHint(); if(e.touches.length===1){ dragging=true; moved=false; lx=e.touches[0].clientX; ly=e.touches[0].clientY; } else if(e.touches.length===2){ pinchD = touchDist(e); } }, {passive:true});
+  dom.addEventListener('touchmove', function(e){ if(e.touches.length===1 && dragging){ var dx=e.touches[0].clientX-lx, dy=e.touches[0].clientY-ly; lx=e.touches[0].clientX; ly=e.touches[0].clientY; if(Math.abs(dx)+Math.abs(dy)>2) moved=true; setGoalFromDrag(dx,dy); } else if(e.touches.length===2){ var nd=touchDist(e); if(pinchD>0){ goal.r=Math.max(170,Math.min(950, goal.r*(pinchD/nd))); } pinchD=nd; } if(e.cancelable) e.preventDefault(); }, {passive:false});
+  dom.addEventListener('touchend', function(e){ if(dragging && !moved && e.changedTouches.length){ pick(e.changedTouches[0].clientX, e.changedTouches[0].clientY); } dragging=false; pinchD=0; }, {passive:true});
+  function touchDist(e){ var a=e.touches[0], b=e.touches[1]; return Math.hypot(a.clientX-b.clientX, a.clientY-b.clientY); }
+
+  var ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  function pick(cx, cy){
+    var r = dom.getBoundingClientRect();
+    ndc.x = ((cx-r.left)/r.width)*2-1; ndc.y = -((cy-r.top)/r.height)*2+1;
+    ray.setFromCamera(ndc, camera);
+    var hit = ray.intersectObjects(hitList, false);
+    if(hit.length){ showInfo(hit[0].object.userData); } else { document.getElementById('info').style.display='none'; }
+  }
+  function showInfo(c){
+    document.getElementById('iname').textContent = c.n;
+    document.getElementById('idepth').textContent = c.d<=1 ? "At the surface" : ("~"+c.d+" ft deep");
+    document.getElementById('ifact').textContent = c.f;
+    document.getElementById('info').style.display='block';
+  }
+  document.querySelector('#info .x').addEventListener('click', function(){ document.getElementById('info').style.display='none'; });
+
+  var btns = document.querySelectorAll('#controls .btn');
+  for(var i=0;i<btns.length;i++){ btns[i].addEventListener('click', function(){ var v=views[this.getAttribute('data-view')]; if(v){ goal.th=v.th; goal.ph=v.ph; goal.r=v.r; goal.ty=v.ty; } hideHint(); }); }
+
+  var hintEl=document.getElementById('hint'), hintGone=false;
+  function hideHint(){ if(hintGone) return; hintGone=true; hintEl.style.opacity='0'; setTimeout(function(){ hintEl.style.display='none'; },700); }
+  setTimeout(hideHint, 5000);
+
+  function onResize(){ W=sceneEl.clientWidth; H=sceneEl.clientHeight; camera.aspect=W/H; camera.updateProjectionMatrix(); renderer.setSize(W,H); }
+  window.addEventListener('resize', onResize);
+  dom.addEventListener('webglcontextlost', function(e){ e.preventDefault(); if(raf) cancelAnimationFrame(raf); }, false);
+  dom.addEventListener('webglcontextrestored', function(){ loop(); }, false);
+
+  function loop(){
+    raf = requestAnimationFrame(loop);
+    cur.th += (goal.th-cur.th)*0.12; cur.ph += (goal.ph-cur.ph)*0.12;
+    cur.r  += (goal.r -cur.r )*0.12; cur.ty += (goal.ty-cur.ty)*0.12;
+    applyCam();
+    renderer.render(scene, camera);
+  }
+  applyCam(); loop();
+})();
+</script>
+</body>
+</html>

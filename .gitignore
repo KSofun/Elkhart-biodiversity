@@ -1,0 +1,7 @@
+.DS_Store
+ElkhartLake_SheboyganCounty_WI/
+netlify-deploy/
+*.sh
+*.tsv
+*.pyc
+__pycache__/
